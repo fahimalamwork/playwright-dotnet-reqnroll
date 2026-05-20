@@ -1,0 +1,60 @@
+# Azure DevOps pipeline: build, install Playwright browsers, run the ReqnRoll
+# scenarios across Chromium and Firefox, publish results + screenshots.
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    exclude:
+      - README.md
+      - LICENSE
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  buildConfiguration: Release
+  dotnetVersion: 8.0.x
+
+strategy:
+  matrix:
+    chromium:
+      BROWSER: chromium
+    firefox:
+      BROWSER: firefox
+
+steps:
+  - task: UseDotNet@2
+    displayName: Use .NET $(dotnetVersion)
+    inputs:
+      packageType: sdk
+      version: $(dotnetVersion)
+
+  - script: dotnet restore
+    displayName: Restore packages
+
+  - script: dotnet build --configuration $(buildConfiguration) --no-restore
+    displayName: Build
+
+  - script: pwsh bin/$(buildConfiguration)/net8.0/playwright.ps1 install --with-deps
+    displayName: Install Playwright browsers
+
+  - script: dotnet test --configuration $(buildConfiguration) --no-build --logger "trx;LogFileName=$(BROWSER).trx" --results-directory $(Agent.TempDirectory)/TestResults
+    displayName: Run ReqnRoll suite ($(BROWSER))
+    env:
+      BROWSER: $(BROWSER)
+
+  - task: PublishTestResults@2
+    condition: succeededOrFailed()
+    displayName: Publish test results
+    inputs:
+      testResultsFormat: VSTest
+      testResultsFiles: '$(Agent.TempDirectory)/TestResults/*.trx'
+      testRunTitle: ReqnRoll — $(BROWSER)
+
+  - task: PublishPipelineArtifact@1
+    condition: failed()
+    displayName: Publish failure screenshots
+    inputs:
+      targetPath: bin/$(buildConfiguration)/net8.0/screenshots
+      artifact: screenshots-$(BROWSER)
